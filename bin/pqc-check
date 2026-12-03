@@ -5,42 +5,74 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../vendor/autoload.php';
 
+use PqcToolkit\Scanner\FileScanner;
 use PqcToolkit\Scanner\CryptoScanner;
+use PqcToolkit\Scanner\ProjectScanner;
 
 if ($argc !== 2) {
-    fwrite(STDERR, "Usage: php bin/pqc-check <file-path>" . PHP_EOL);
+    fwrite(
+        STDERR,
+        "Usage: php bin/pqc-check <file-or-directory>" . PHP_EOL
+    );
+
     exit(1);
 }
 
-$filePath = $argv[1];
+$path = $argv[1];
 
-if (!is_file($filePath) || !is_readable($filePath)) {
-    fwrite(STDERR, "Error: Invalid or unreadable file." . PHP_EOL);
-    exit(1);
-}
-
-$scanner = new CryptoScanner();
+$scanner = new ProjectScanner(
+    new FileScanner(),
+    new CryptoScanner()
+);
 
 try {
-    $findings = $scanner->scan($filePath);
+    $result = $scanner->scan($path);
 
     echo "PHP Quantum-Safe Toolkit" . PHP_EOL;
-    echo str_repeat("-", 50) . PHP_EOL;
-    echo "Scanning: " . $filePath . PHP_EOL;
+    echo str_repeat("-", 60) . PHP_EOL;
+    echo "Scanning: " . $path . PHP_EOL;
     echo PHP_EOL;
 
-    foreach ($findings as $finding) {
+    foreach ($result['findings'] as $finding) {
         echo sprintf(
-            "[DETECTED] %s | Line: %d",
-            $finding['function'],
-            $finding['line']
+            "[DETECTED] %s",
+            $finding['function']
         ) . PHP_EOL;
+
+        echo "  File: " . $finding['file'] . PHP_EOL;
+        echo "  Line: " . $finding['line'] . PHP_EOL;
+        echo PHP_EOL;
     }
 
-    echo PHP_EOL;
-    echo str_repeat("-", 50) . PHP_EOL;
-    echo "Total cryptographic calls: "
-        . count($findings) . PHP_EOL;
+    echo str_repeat("-", 60) . PHP_EOL;
+    echo "SCAN SUMMARY" . PHP_EOL;
+    echo str_repeat("-", 60) . PHP_EOL;
+
+    echo "Files discovered: "
+        . $result['files_discovered'] . PHP_EOL;
+
+    echo "Files scanned: "
+        . $result['files_scanned'] . PHP_EOL;
+
+    echo "Files failed: "
+        . $result['files_failed'] . PHP_EOL;
+
+    echo "Cryptographic calls detected: "
+        . count($result['findings']) . PHP_EOL;
+
+    if (!empty($result['errors'])) {
+        fwrite(STDERR, PHP_EOL . "SCAN ERRORS" . PHP_EOL);
+
+        foreach ($result['errors'] as $error) {
+            fwrite(
+                STDERR,
+                $error['file'] . ': '
+                . $error['message'] . PHP_EOL
+            );
+        }
+
+        exit(2);
+    }
 
     exit(0);
 
