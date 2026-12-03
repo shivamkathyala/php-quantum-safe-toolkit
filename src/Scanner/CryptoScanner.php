@@ -4,10 +4,25 @@ declare(strict_types=1);
 
 namespace PqcToolkit\Scanner;
 
+use PhpParser\ParserFactory;
+
 class CryptoScanner
 {
-    public function scan(): string
+    public function scan(string $filePath): array
     {
-        return 'PHP Quantum-Safe Toolkit scanner initialized.';
+        $code = file_get_contents($filePath);
+
+        if ($code === false) {
+            throw new \RuntimeException(
+                'Unable to read file: ' . $filePath
+            );
+        }
+
+        $parser = (new ParserFactory())
+            ->createForNewestSupportedVersion();
+
+        $ast = $parser->parse($code);
+
+        return $ast ?? [];
     }
 }

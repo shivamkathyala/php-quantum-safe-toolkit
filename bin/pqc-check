@@ -9,4 +9,8 @@ use PqcToolkit\Scanner\CryptoScanner;
 
 $scanner = new CryptoScanner();
 
-echo $scanner->scan() . PHP_EOL;
+$filePath = __DIR__ . '/../examples/sample.php';
+
+$ast = $scanner->scan($filePath);
+
+print_r($ast);
