@@ -7,10 +7,48 @@ require_once __DIR__ . '/../vendor/autoload.php';
 
 use PqcToolkit\Scanner\CryptoScanner;
 
+if ($argc !== 2) {
+    fwrite(STDERR, "Usage: php bin/pqc-check <file-path>" . PHP_EOL);
+    exit(1);
+}
+
+$filePath = $argv[1];
+
+if (!is_file($filePath) || !is_readable($filePath)) {
+    fwrite(STDERR, "Error: Invalid or unreadable file." . PHP_EOL);
+    exit(1);
+}
+
 $scanner = new CryptoScanner();
 
-$filePath = __DIR__ . '/../examples/sample.php';
+try {
+    $findings = $scanner->scan($filePath);
 
-$findings = $scanner->scan($filePath);
+    echo "PHP Quantum-Safe Toolkit" . PHP_EOL;
+    echo str_repeat("-", 50) . PHP_EOL;
+    echo "Scanning: " . $filePath . PHP_EOL;
+    echo PHP_EOL;
 
-print_r($findings);
+    foreach ($findings as $finding) {
+        echo sprintf(
+            "[DETECTED] %s | Line: %d",
+            $finding['function'],
+            $finding['line']
+        ) . PHP_EOL;
+    }
+
+    echo PHP_EOL;
+    echo str_repeat("-", 50) . PHP_EOL;
+    echo "Total cryptographic calls: "
+        . count($findings) . PHP_EOL;
+
+    exit(0);
+
+} catch (\Throwable $exception) {
+    fwrite(
+        STDERR,
+        "Error: " . $exception->getMessage() . PHP_EOL
+    );
+
+    exit(1);
+}
