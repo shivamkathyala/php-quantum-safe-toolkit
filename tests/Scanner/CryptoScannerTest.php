@@ -268,4 +268,598 @@ class CryptoScannerTest extends TestCase
 
         $this->assertSame([], $thirdFindings);
     }
+
+    // namespace resolution test
+    public function testDetectsFullyQualifiedCryptoFunctions(): void
+    {
+        $code = <<<'PHP'
+        <?php
+        namespace App\Security;
+
+        \openssl_sign($data, $signature, $key);
+        \hash('sha256', $data);
+        PHP;
+
+        $file = $this->createPhpFile($code);
+
+        $findings = $this->scanner->scan($file);
+
+        $this->assertSame(
+            [
+                [
+                    'function' => 'openssl_sign',
+                    'line' => 4,
+                ],
+                [
+                    'function' => 'hash',
+                    'line' => 5,
+                ],
+            ],
+            $findings
+        );
+    }
+
+    public function testDetectsImportedFunctionAlias(): void
+    {
+        $code = <<<'PHP'
+        <?php
+        namespace App\Security;
+
+        use function openssl_sign as sign;
+
+        sign($data, $signature, $key);
+        PHP;
+
+        $file = $this->createPhpFile($code);
+
+        $findings = $this->scanner->scan($file);
+
+        $this->assertSame(
+            [
+                [
+                    'function' => 'openssl_sign',
+                    'line' => 6,
+                ],
+            ],
+            $findings
+        );
+    }
+
+    public function testDetectsMultipleFunctionAliases(): void
+    {
+        $code = <<<'PHP'
+        <?php
+        namespace App\Security;
+
+        use function openssl_sign as sign;
+        use function hash as calculateHash;
+
+        sign($data, $signature, $key);
+        calculateHash('sha256', $data);
+        PHP;
+
+        $file = $this->createPhpFile($code);
+
+        $findings = $this->scanner->scan($file);
+
+        $this->assertSame(
+            [
+                [
+                    'function' => 'openssl_sign',
+                    'line' => 7,
+                ],
+                [
+                    'function' => 'hash',
+                    'line' => 8,
+                ],
+            ],
+            $findings
+        );
+    }
+
+    public function testIgnoresNonCryptoFunctionAliasedAsCryptoFunction(): void
+    {
+        $code = <<<'PHP'
+        <?php
+        namespace App\Security;
+
+        use function strlen as hash;
+
+        hash('hello');
+        PHP;
+
+        $file = $this->createPhpFile($code);
+
+        $findings = $this->scanner->scan($file);
+
+        $this->assertSame([], $findings);
+    }
+
+    public function testDetectsPotentialGlobalCryptoFunctionInNamespace(): void
+    {
+        $code = <<<'PHP'
+        <?php
+        namespace App\Security;
+
+        openssl_sign($data, $signature, $key);
+        PHP;
+
+        $file = $this->createPhpFile($code);
+
+        $findings = $this->scanner->scan($file);
+
+        $this->assertSame(
+            [
+                [
+                    'function' => 'openssl_sign',
+                    'line' => 4,
+                ],
+            ],
+            $findings
+        );
+    }
+
+    public function testIgnoresQualifiedCustomFunctions(): void
+    {
+        $code = <<<'PHP'
+        <?php
+        namespace App;
+
+        Security\hash($data);
+        \App\Crypto\openssl_sign($data);
+        namespace\hash($data);
+        PHP;
+
+        $file = $this->createPhpFile($code);
+
+        $findings = $this->scanner->scan($file);
+
+        $this->assertSame([], $findings);
+    }
+
+    public function testIgnoresLocallyDeclaredCryptoNamedFunction(): void
+    {
+        $code = <<<'PHP'
+        <?php
+        namespace App\Security;
+
+        function hash($value)
+        {
+            return strtoupper($value);
+        }
+
+        hash('hello');
+        PHP;
+
+        $file = $this->createPhpFile($code);
+
+        $findings = $this->scanner->scan($file);
+
+        $this->assertSame([], $findings);
+    }
+
+    public function testDetectsExplicitGlobalFunctionDespiteShadowing(): void
+    {
+        $code = <<<'PHP'
+        <?php
+        namespace App\Security;
+
+        function hash($value)
+        {
+            return strtoupper($value);
+        }
+
+        hash('hello');
+        \hash('sha256', $data);
+        PHP;
+
+        $file = $this->createPhpFile($code);
+
+        $findings = $this->scanner->scan($file);
+
+        $this->assertSame(
+            [
+                [
+                    'function' => 'hash',
+                    'line' => 10,
+                ],
+            ],
+            $findings
+        );
+    }
+
+    public function testDetectsShadowingFromLaterDeclaration(): void
+    {
+        $code = <<<'PHP'
+        <?php
+        namespace App\Security;
+
+        hash('hello');
+
+        function hash($value)
+        {
+            return strtoupper($value);
+        }
+        PHP;
+
+        $file = $this->createPhpFile($code);
+
+        $findings = $this->scanner->scan($file);
+
+        $this->assertSame([], $findings);
+    }
+
+    public function testHandlesCaseInsensitiveFunctionShadowing(): void
+    {
+        $code = <<<'PHP'
+        <?php
+        namespace App\Security;
+
+        function HASH($value)
+        {
+            return strtoupper($value);
+        }
+
+        hash('hello');
+        PHP;
+
+        $file = $this->createPhpFile($code);
+
+        $findings = $this->scanner->scan($file);
+
+        $this->assertSame([], $findings);
+    }
+
+    public function testDoesNotSuppressFunctionsInOtherNamespaces(): void
+    {
+        $code = <<<'PHP'
+        <?php
+        namespace App\Custom;
+
+        function hash($value)
+        {
+            return strtoupper($value);
+        }
+
+        namespace App\Security;
+
+        hash('sha256', $data);
+        PHP;
+
+        $file = $this->createPhpFile($code);
+
+        $findings = $this->scanner->scan($file);
+
+        $this->assertSame(
+            [
+                [
+                    'function' => 'hash',
+                    'line' => 11,
+                ],
+            ],
+            $findings
+        );
+    }
+
+    public function testRetainsPotentialCryptoCallWithConditionalDeclaration(): void
+    {
+        $code = <<<'PHP'
+        <?php
+        namespace App\Security;
+
+        if ($condition) {
+            function hash($value)
+            {
+                return strtoupper($value);
+            }
+        }
+
+        hash('sha256', $data);
+        PHP;
+
+        $file = $this->createPhpFile($code);
+
+        $findings = $this->scanner->scan($file);
+
+        $this->assertSame(
+            [
+                [
+                    'function' => 'hash',
+                    'line' => 11,
+                ],
+            ],
+            $findings
+        );
+    }
+
+    public function testIgnoresFirstClassCallableCreation(): void
+    {
+        $code = <<<'PHP'
+        <?php
+
+        $sign = openssl_sign(...);
+        PHP;
+
+        $file = $this->createPhpFile($code);
+
+        $findings = $this->scanner->scan($file);
+
+        $this->assertSame([], $findings);
+    }
+
+    public function testDetectsCryptoCallWithArgumentUnpacking(): void
+    {
+        $code = <<<'PHP'
+        <?php
+
+        openssl_sign(...$arguments);
+        PHP;
+
+        $file = $this->createPhpFile($code);
+
+        $findings = $this->scanner->scan($file);
+
+        $this->assertSame(
+            [
+                [
+                    'function' => 'openssl_sign',
+                    'line' => 3,
+                ],
+            ],
+            $findings
+        );
+    }
+
+    public function testIgnoresFirstClassCallableAliasCreation(): void
+    {
+        $code = <<<'PHP'
+        <?php
+        namespace App\Security;
+
+        use function openssl_sign as sign;
+
+        $callback = sign(...);
+        PHP;
+
+        $file = $this->createPhpFile($code);
+
+        $findings = $this->scanner->scan($file);
+
+        $this->assertSame([], $findings);
+    }
+
+    public function testDetectsCryptoCallThroughCallUserFunc(): void
+    {
+        $code = <<<'PHP'
+        <?php
+
+        call_user_func(
+            'openssl_sign',
+            $data,
+            $signature,
+            $key
+        );
+        PHP;
+
+        $file = $this->createPhpFile($code);
+
+        $findings = $this->scanner->scan($file);
+
+        $this->assertSame(
+            [
+                [
+                    'function' => 'openssl_sign',
+                    'line' => 3,
+                ],
+            ],
+            $findings
+        );
+    }
+
+    public function testDetectsCryptoCallThroughCallUserFuncArray(): void
+    {
+        $code = <<<'PHP'
+        <?php
+
+        call_user_func_array('hash', ['sha256', $data]);
+        PHP;
+
+        $file = $this->createPhpFile($code);
+
+        $findings = $this->scanner->scan($file);
+
+        $this->assertSame(
+            [
+                [
+                    'function' => 'hash',
+                    'line' => 3,
+                ],
+            ],
+            $findings
+        );
+    }
+
+    public function testIgnoresNonCryptoCallback(): void
+    {
+        $code = <<<'PHP'
+        <?php
+
+        call_user_func('strlen', 'hello');
+        PHP;
+
+        $file = $this->createPhpFile($code);
+
+        $this->assertSame(
+            [],
+            $this->scanner->scan($file)
+        );
+    }
+
+    public function testIgnoresUnresolvedDynamicCallback(): void
+    {
+        $code = <<<'PHP'
+        <?php
+
+        call_user_func($callback, $data);
+        PHP;
+
+        $file = $this->createPhpFile($code);
+
+        $this->assertSame(
+            [],
+            $this->scanner->scan($file)
+        );
+    }
+
+    public function testIgnoresCustomNamespacedCallback(): void
+    {
+        $code = <<<'PHP'
+        <?php
+
+        call_user_func('App\Security\hash', $data);
+        PHP;
+
+        $file = $this->createPhpFile($code);
+
+        $this->assertSame(
+            [],
+            $this->scanner->scan($file)
+        );
+    }
+
+    public function testDetectsCaseInsensitiveCallback(): void
+    {
+        $code = <<<'PHP'
+        <?php
+
+        call_user_func('OPENSSL_SIGN', $data, $signature, $key);
+        PHP;
+
+        $file = $this->createPhpFile($code);
+
+        $findings = $this->scanner->scan($file);
+
+        $this->assertSame(
+            [
+                [
+                    'function' => 'openssl_sign',
+                    'line' => 3,
+                ],
+            ],
+            $findings
+        );
+    }
+
+    public function testIgnoresShadowedCallUserFunc(): void
+    {
+        $code = <<<'PHP'
+        <?php
+        namespace App\Security;
+
+        function call_user_func($callback, ...$args)
+        {
+            return null;
+        }
+
+        call_user_func('openssl_sign', $data);
+        PHP;
+
+        $file = $this->createPhpFile($code);
+
+        $this->assertSame(
+            [],
+            $this->scanner->scan($file)
+        );
+    }
+
+    public function testHandlesMissingCallbackArgument(): void
+    {
+        $file = $this->createPhpFile(
+            '<?php call_user_func();'
+        );
+
+        $this->assertSame(
+            [],
+            $this->scanner->scan($file)
+        );
+    }
+
+    public function testIgnoresUnpackedCallbackArguments(): void
+    {
+        $file = $this->createPhpFile(
+            '<?php call_user_func(...$arguments);'
+        );
+
+        $this->assertSame(
+            [],
+            $this->scanner->scan($file)
+        );
+    }
+
+    public function testDetectsGlobalDispatcherDespiteShadowing(): void
+    {
+        $code = <<<'PHP'
+        <?php
+        namespace App\Security;
+
+        function call_user_func($callback, ...$args)
+        {
+            return null;
+        }
+
+        \call_user_func('openssl_sign', $data);
+        PHP;
+
+        $file = $this->createPhpFile($code);
+
+        $this->assertSame(
+            [
+                [
+                    'function' => 'openssl_sign',
+                    'line' => 9,
+                ],
+            ],
+            $this->scanner->scan($file)
+        );
+    }
+
+    public function testDoesNotRetainSymbolsBetweenScans(): void
+    {
+        $firstCode = <<<'PHP'
+        <?php
+        namespace App\Security;
+
+        function hash($value)
+        {
+            return strtoupper($value);
+        }
+
+        hash('hello');
+        PHP;
+
+            $secondCode = <<<'PHP'
+        <?php
+        namespace App\Security;
+
+        hash('sha256', $data);
+        PHP;
+
+        $firstFile = $this->createPhpFile($firstCode);
+        $secondFile = $this->createPhpFile($secondCode);
+
+        $this->assertSame(
+            [],
+            $this->scanner->scan($firstFile)
+        );
+
+        $this->assertSame(
+            [
+                [
+                    'function' => 'hash',
+                    'line' => 4,
+                ],
+            ],
+            $this->scanner->scan($secondFile)
+        );
+    }
 }

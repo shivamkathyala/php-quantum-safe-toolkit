@@ -6,7 +6,10 @@ namespace PqcToolkit\Scanner;
 
 use PhpParser\ParserFactory;
 use PhpParser\NodeTraverser;
+use PhpParser\NodeVisitor\NameResolver;
 use PqcToolkit\Scanner\Visitor\CryptoFunctionVisitor;
+use PqcToolkit\Scanner\Symbol\FunctionSymbolTable;
+use PqcToolkit\Scanner\Visitor\FunctionDeclarationVisitor;
 
 class CryptoScanner
 {
@@ -26,12 +29,40 @@ class CryptoScanner
             );
         }
 
+        // Parse PHP source code
         $parser = (new ParserFactory())
             ->createForNewestSupportedVersion();
 
         $ast = $parser->parse($code) ?? [];
 
-        $visitor = new CryptoFunctionVisitor();
+        // Resolve namespaces and aliases
+        $nameResolverTraverser = new NodeTraverser();
+
+        $nameResolverTraverser->addVisitor(
+            new NameResolver(
+                null,
+                [
+                    'preserveOriginalNames' => true,
+                    'replaceNodes' => true,
+                ]
+            )
+        );
+
+        $ast = $nameResolverTraverser->traverse($ast);
+
+        // Collect unconditional function declarations
+        $symbolTable = new FunctionSymbolTable();
+
+        $declarationTraverser = new NodeTraverser();
+
+        $declarationTraverser->addVisitor(
+            new FunctionDeclarationVisitor($symbolTable)
+        );
+
+        $declarationTraverser->traverse($ast);
+
+        // Detect cryptographic calls using symbol information
+        $visitor = new CryptoFunctionVisitor($symbolTable);
 
         $traverser = new NodeTraverser();
 
@@ -39,6 +70,7 @@ class CryptoScanner
 
         $traverser->traverse($ast);
 
+        // Return cryptographic findings
         return $visitor->getFindings();
     }
 }
