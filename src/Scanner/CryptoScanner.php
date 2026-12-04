@@ -12,6 +12,12 @@ class CryptoScanner
 {
     public function scan(string $filePath): array
     {
+        if (!is_file($filePath) || !is_readable($filePath)) {
+            throw new \RuntimeException(
+                'Invalid or unreadable file: ' . $filePath
+            );
+        }
+
         $code = file_get_contents($filePath);
 
         if ($code === false) {
